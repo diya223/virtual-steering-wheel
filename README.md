@@ -6,14 +6,22 @@ Control any car game using your hands as a steering wheel — no hardware needed
 
 ## How It Works
 
-Hold both fists toward the camera like you're gripping a steering wheel. Tilt your hands to steer.
+Hold both fists toward the camera like you're gripping a steering wheel. Tilt your hands to steer. Open your hands flat to brake.
 
-```
-Both hands level  →  Straight (no key pressed)
-Tilt LEFT         →  ← LEFT arrow key
-Tilt RIGHT        →  → RIGHT arrow key
-Remove hands      →  All keys released instantly
-```
+### Gestures
+
+| Gesture | Action | Key |
+|---------|--------|-----|
+| 👊 Both fists, hands level | Accelerate | ↑ UP |
+| 👊 Both fists, tilt LEFT | Accelerate + steer left | ↑ + ← |
+| 👊 Both fists, tilt RIGHT | Accelerate + steer right | ↑ + → |
+| 🖐 Both hands open, level | Brake | ↓ DOWN |
+| 🖐 Both hands open, tilt LEFT | Brake + steer left | ↓ + ← |
+| 🖐 Both hands open, tilt RIGHT | Brake + steer right | ↓ + → |
+| 👊🖐 One fist, one open | Neutral (no throttle) | — |
+| No hands visible | All keys released | — |
+
+> **Tip:** You can steer left/right in any mode — braking and steering work at the same time.
 
 ---
 
@@ -93,6 +101,7 @@ This line already auto-detects your OS — **no manual change needed**. On Windo
 | `DEAD_ZONE_DEG` | `12` | Degrees of tilt to ignore at center (prevents jitter) |
 | `FLIP_CAMERA` | `True` | Mirror the feed (selfie view). Set `False` for some external cameras |
 | `GRACE_FRAMES` | `8` | Frames to wait before releasing keys when hands disappear |
+| `OPEN_FINGER_THRESH` | `3` | How many fingers must be extended to count as an open hand (brake) |
 
 ---
 
@@ -103,6 +112,8 @@ This line already auto-detects your OS — **no manual change needed**. On Windo
 | `[ERROR] Cannot open camera` | Check `CAMERA_INDEX` — try `0`, `1`, `2` |
 | Steering is reversed | Toggle `FLIP_CAMERA = False` in config |
 | Keys stuck after removing hands | Hands must be fully out of frame for ~8 frames |
+| Brake not triggering | Spread all fingers wider, ensure 3+ fingers are fully extended |
+| Brake triggers too easily | Increase `OPEN_FINGER_THRESH = 4` in config |
 | Low FPS / laggy | Lower camera resolution in the script or close other apps |
 
 ---
