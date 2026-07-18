@@ -15,6 +15,7 @@ SHOW_ANGLE         = True
 MIN_DETECTION_CONF = 0.7
 MIN_TRACKING_CONF  = 0.5
 GRACE_FRAMES       = 8
+OPEN_FINGER_THRESH = 3
 
 CLR_WHEEL   = (80, 200, 255)
 CLR_LEFT    = (60, 120, 255)
@@ -24,15 +25,27 @@ CLR_TEXT    = (255, 255, 255)
 CLR_ACCENT  = (0, 180, 255)
 CLR_HAND_L  = (255, 130, 60)
 CLR_HAND_R  = (60, 230, 130)
+CLR_ACCEL   = (50, 220, 100)
+CLR_BRAKE   = (0, 60, 255)
 
 keyboard   = Controller()
 mp_hands   = mp.solutions.hands
 mp_drawing = mp.solutions.drawing_utils
 
 
+def is_open_hand(hand_landmarks):
+    FINGER_TIPS = [8, 12, 16, 20]
+    FINGER_PIPS = [6, 10, 14, 18]
+    extended = sum(
+        1 for tip, pip in zip(FINGER_TIPS, FINGER_PIPS)
+        if hand_landmarks.landmark[tip].y < hand_landmarks.landmark[pip].y
+    )
+    return extended >= OPEN_FINGER_THRESH
+
+
 class SteeringController:
     def __init__(self):
-        self.keys_held     = {Key.left: False, Key.right: False, Key.up: False}
+        self.keys_held     = {Key.left: False, Key.right: False, Key.up: False, Key.down: False}
         self.angle_history = []
         self.HISTORY_LEN   = 1
 
@@ -55,13 +68,13 @@ class SteeringController:
             self.keys_held[key] = False
         self.angle_history.clear()
 
-    def smooth_angle(self, raw_angle: float) -> float:
+    def smooth_angle(self, raw_angle):
         self.angle_history.append(raw_angle)
         if len(self.angle_history) > self.HISTORY_LEN:
             self.angle_history.pop(0)
         return float(np.mean(self.angle_history))
 
-    def update(self, left_wrist, right_wrist):
+    def update_steer(self, left_wrist, right_wrist):
         dx = right_wrist[0] - left_wrist[0]
         dy = right_wrist[1] - left_wrist[1]
 
@@ -94,6 +107,23 @@ class SteeringController:
 
         return angle, direction, strength
 
+    def update_throttle(self, left_open, right_open):
+        both_open  = left_open and right_open
+        both_fist  = (not left_open) and (not right_open)
+
+        if both_fist:
+            self._press(Key.up)
+            self._release(Key.down)
+            return "ACCEL"
+        elif both_open:
+            self._press(Key.down)
+            self._release(Key.up)
+            return "BRAKE"
+        else:
+            self._release(Key.up)
+            self._release(Key.down)
+            return "NEUTRAL"
+
 
 def draw_steering_wheel(frame, center, angle_deg, direction, strength):
     h, w = frame.shape[:2]
@@ -125,17 +155,17 @@ def draw_steering_wheel(frame, center, angle_deg, direction, strength):
         cv2.ellipse(frame, (cx, cy), (radius, radius), 0, start_a, end_a, color, 5)
 
 
-def draw_hud(frame, angle, direction, strength, both_hands_visible, fps):
+def draw_hud(frame, angle, direction, strength, throttle_mode, both_hands_visible, left_open, right_open, fps):
     h, w = frame.shape[:2]
 
     overlay = frame.copy()
-    cv2.rectangle(overlay, (0, h - 130), (w, h), (10, 10, 20), -1)
+    cv2.rectangle(overlay, (0, h - 160), (w, h), (10, 10, 20), -1)
     cv2.addWeighted(overlay, 0.65, frame, 0.35, 0, frame)
 
     bar_w = int(w * 0.5)
     bar_h = 14
     bar_x = (w - bar_w) // 2
-    bar_y = h - 90
+    bar_y = h - 110
     cv2.rectangle(frame, (bar_x, bar_y), (bar_x + bar_w, bar_y + bar_h), (50, 50, 60), -1)
 
     mid = bar_x + bar_w // 2
@@ -149,12 +179,30 @@ def draw_hud(frame, angle, direction, strength, both_hands_visible, fps):
 
     font      = cv2.FONT_HERSHEY_SIMPLEX
     dir_color = CLR_LEFT if direction == "LEFT" else (CLR_RIGHT if direction == "RIGHT" else CLR_NEUTRAL)
-    cv2.putText(frame, "  <- LEFT",  (bar_x, bar_y - 10),           font, 0.45, CLR_LEFT,  1)
-    cv2.putText(frame, "RIGHT ->",   (bar_x + bar_w - 80, bar_y - 10), font, 0.45, CLR_RIGHT, 1)
-    cv2.putText(frame, direction,    (mid - 30, bar_y + bar_h + 28), font, 0.8,  dir_color, 2)
+    cv2.putText(frame, "<- LEFT",  (bar_x, bar_y - 10),               font, 0.45, CLR_LEFT,  1)
+    cv2.putText(frame, "RIGHT ->", (bar_x + bar_w - 80, bar_y - 10),  font, 0.45, CLR_RIGHT, 1)
+    cv2.putText(frame, direction,  (mid - 30, bar_y + bar_h + 28),    font, 0.8,  dir_color, 2)
 
     if SHOW_ANGLE:
-        cv2.putText(frame, f"{angle:+.1f} deg", (bar_x, h - 20), font, 0.55, CLR_TEXT, 1)
+        cv2.putText(frame, f"{angle:+.1f} deg", (bar_x, h - 80), font, 0.55, CLR_TEXT, 1)
+
+    throttle_color = CLR_ACCEL if throttle_mode == "ACCEL" else (CLR_BRAKE if throttle_mode == "BRAKE" else CLR_NEUTRAL)
+    throttle_label = {
+        "ACCEL":   "ACCEL [UP]",
+        "BRAKE":   "BRAKE [DOWN]",
+        "NEUTRAL": "NEUTRAL",
+    }[throttle_mode]
+
+    cv2.rectangle(frame, (bar_x, h - 65), (bar_x + bar_w, h - 42), (30, 30, 40), -1)
+    cv2.rectangle(frame, (bar_x, h - 65), (bar_x + bar_w, h - 42), throttle_color, 2)
+    cv2.putText(frame, throttle_label, (bar_x + 10, h - 48), font, 0.65, throttle_color, 2)
+
+    l_label = "OPEN" if left_open else "FIST"
+    r_label = "OPEN" if right_open else "FIST"
+    l_color = CLR_BRAKE if left_open else CLR_ACCEL
+    r_color = CLR_BRAKE if right_open else CLR_ACCEL
+    cv2.putText(frame, f"L:{l_label}", (bar_x + bar_w + 10, h - 100), font, 0.5, l_color, 1)
+    cv2.putText(frame, f"R:{r_label}", (bar_x + bar_w + 10, h - 80),  font, 0.5, r_color, 1)
 
     cv2.putText(frame, f"FPS: {fps:.0f}", (w - 90, 30), font, 0.55, CLR_ACCENT, 1)
 
@@ -186,7 +234,7 @@ def main():
         cap = cv2.VideoCapture(CAMERA_INDEX)
     if not cap.isOpened():
         print("[ERROR] Cannot open camera.")
-        print("  -> On macOS: System Settings > Privacy & Security > Camera")
+        print("  -> macOS: System Settings > Privacy & Security > Camera")
         return
 
     cap.set(cv2.CAP_PROP_FRAME_WIDTH,  640)
@@ -207,15 +255,21 @@ def main():
     conn_style     = mp_drawing.DrawingSpec(color=(80, 80, 100), thickness=1)
     landmark_style = mp_drawing.DrawingSpec(color=(200, 200, 255), thickness=1, circle_radius=2)
 
-    prev_time    = time.time()
-    angle        = 0.0
-    direction    = "STRAIGHT"
-    strength     = 0.0
-    lost_frames  = 0
+    prev_time     = time.time()
+    angle         = 0.0
+    direction     = "STRAIGHT"
+    strength      = 0.0
+    throttle_mode = "NEUTRAL"
+    left_open     = False
+    right_open    = False
+    lost_frames   = 0
 
-    print("=" * 50)
+    print("=" * 55)
     print("  Virtual Steering Wheel  |  Press Q to quit")
-    print("=" * 50)
+    print("=" * 55)
+    print("  FIST  = Accelerate (UP)    OPEN = Brake (DOWN)")
+    print("  Tilt hands LEFT/RIGHT to steer — works in any mode")
+    print("=" * 55)
 
     try:
         while True:
@@ -244,35 +298,42 @@ def main():
 
                     mp_drawing.draw_landmarks(frame, hand_landmarks, mp_hands.HAND_CONNECTIONS, landmark_style, conn_style)
 
-                    wrist = hand_landmarks.landmark[0]
-                    wx    = int(wrist.x * w)
-                    wy    = int(wrist.y * h)
-                    hand_data[label] = (wrist.x, wrist.y, wx, wy)
+                    wrist  = hand_landmarks.landmark[0]
+                    wx     = int(wrist.x * w)
+                    wy     = int(wrist.y * h)
+                    opened = is_open_hand(hand_landmarks)
+                    hand_data[label] = (wrist.x, wrist.y, wx, wy, opened)
 
                 if "Left" in hand_data and "Right" in hand_data:
                     both_visible = True
                     lost_frames  = 0
-                    lx_n, ly_n, lx_px, ly_px = hand_data["Left"]
-                    rx_n, ry_n, rx_px, ry_px = hand_data["Right"]
+
+                    lx_n, ly_n, lx_px, ly_px, left_open  = hand_data["Left"]
+                    rx_n, ry_n, rx_px, ry_px, right_open = hand_data["Right"]
 
                     draw_hand_connection(frame, (lx_px, ly_px), (rx_px, ry_px))
-                    angle, direction, strength = controller.update((lx_n, ly_n), (rx_n, ry_n))
+                    angle, direction, strength = controller.update_steer((lx_n, ly_n), (rx_n, ry_n))
+                    throttle_mode = controller.update_throttle(left_open, right_open)
                 else:
                     lost_frames += 1
                     if lost_frames >= GRACE_FRAMES:
                         controller.release_all()
                         angle, direction, strength = 0.0, "STRAIGHT", 0.0
+                        throttle_mode = "NEUTRAL"
+                        left_open = right_open = False
             else:
                 lost_frames += 1
                 if lost_frames >= GRACE_FRAMES:
                     controller.release_all()
                     angle, direction, strength = 0.0, "STRAIGHT", 0.0
+                    throttle_mode = "NEUTRAL"
+                    left_open = right_open = False
 
             now       = time.time()
             fps       = 1.0 / max(now - prev_time, 1e-6)
             prev_time = now
 
-            draw_hud(frame, angle, direction, strength, both_visible, fps)
+            draw_hud(frame, angle, direction, strength, throttle_mode, both_visible, left_open, right_open, fps)
             cv2.imshow("Virtual Steering Wheel", frame)
 
             key = cv2.waitKey(1) & 0xFF
