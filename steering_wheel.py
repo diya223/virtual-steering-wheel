@@ -6,7 +6,7 @@ import time
 import platform
 from pynput.keyboard import Key, Controller
 
-CAMERA_INDEX       = 1
+CAMERA_INDEX       = 0
 DEAD_ZONE_DEG      = 12
 RELEASE_ZONE_DEG   = 6
 SOFT_ZONE_DEG      = 25
